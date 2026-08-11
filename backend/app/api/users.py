@@ -11,6 +11,11 @@ from typing import List
 
 router = APIRouter(prefix="/users", tags=["users"])
 
+MEMBER_COLORS = [
+    "#6366f1", "#8b5cf6", "#ec4899", "#f59e0b",
+    "#10b981", "#3b82f6", "#ef4444", "#14b8a6",
+]
+
 
 @router.get("/me", response_model=UserOut)
 async def get_profile(current_user: User = Depends(get_current_user)):
@@ -97,3 +102,30 @@ async def mark_all_read(
         n.is_read = True
     await db.commit()
     return {"marked": len(notifs)}
+
+
+@router.get("/team/real")
+async def get_real_team_members(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return all real registered users (excluding current user)."""
+    result = await db.execute(
+        select(User).where(User.is_mock == False, User.is_active == True)
+    )
+    users = result.scalars().all()
+    members = []
+    for idx, u in enumerate(users):
+        members.append({
+            "id": u.id,
+            "name": u.name,
+            "email": u.email,
+            "role": u.role,
+            "picture": u.picture,
+            "weight": ROLE_WEIGHTS.get(u.role, 20),
+            "is_mock": False,
+            "is_current_user": u.id == current_user.id,
+            "color": MEMBER_COLORS[idx % len(MEMBER_COLORS)],
+            "has_calendar_access": bool(u.google_refresh_token),
+        })
+    return members

@@ -183,12 +183,29 @@ async def schedule_meeting(
                 "is_mock": p.is_mock,
             })
 
-    # Get real user's Google Calendar busy slots
+    # Get Google Calendar busy slots for ALL real participants
     google_busy = {}
+    from app.services.calendar_service import get_user_busy_slots
+
+    # Current user
     if current_user.google_access_token:
-        from app.services.calendar_service import get_user_busy_slots
         busy = await get_user_busy_slots(current_user, date_start, date_end, payload.timezone)
         google_busy[current_user.id] = busy
+
+    # Other real participants — look them up in DB and query their calendars
+    real_participant_ids = [
+        p.user_id for p in payload.participants
+        if not p.is_mock and p.user_id != current_user.id
+    ]
+    if real_participant_ids:
+        real_users_result = await db.execute(
+            select(User).where(User.id.in_(real_participant_ids))
+        )
+        real_users = real_users_result.scalars().all()
+        for ru in real_users:
+            if ru.google_access_token:
+                busy = await get_user_busy_slots(ru, date_start, date_end, payload.timezone)
+                google_busy[ru.id] = busy
 
     # Run AI scheduling
     schedule_result = await ai_schedule_meeting(
@@ -551,21 +568,41 @@ async def delete_meeting(
 
 # ── GET /meetings/team/members ────────────────────────────────────────────────
 
+MEMBER_COLORS = [
+    "#6366f1", "#8b5cf6", "#ec4899", "#f59e0b",
+    "#10b981", "#3b82f6", "#ef4444", "#14b8a6",
+]
+
 @router.get("/team/members")
-async def get_team_members(current_user: User = Depends(get_current_user)):
-    """Return mock team members for the scheduler UI."""
-    members = [
-        {
-            "id": current_user.id,
-            "name": current_user.name,
-            "email": current_user.email,
-            "role": current_user.role,
-            "weight": ROLE_WEIGHTS.get(current_user.role, 20),
-            "avatar": "".join(w[0].upper() for w in current_user.name.split()[:2]),
-            "color": "#6366f1",
+async def get_team_members(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
+):
+    """Return all real registered users + mock team members."""
+    # Fetch all real users from DB
+    result = await db.execute(
+        select(User).where(User.is_mock == False, User.is_active == True)
+    )
+    real_users = result.scalars().all()
+
+    members = []
+    for idx, u in enumerate(real_users):
+        members.append({
+            "id": u.id,
+            "name": u.name,
+            "email": u.email,
+            "role": u.role,
+            "picture": u.picture,
+            "weight": ROLE_WEIGHTS.get(u.role, 20),
+            "avatar": "".join(w[0].upper() for w in u.name.split()[:2]),
+            "color": MEMBER_COLORS[idx % len(MEMBER_COLORS)],
             "is_mock": False,
-        }
-    ] + MOCK_TEAM_MEMBERS
+            "is_current_user": u.id == current_user.id,
+            "has_calendar_access": bool(u.google_refresh_token),
+        })
+
+    # Append mock members
+    members += MOCK_TEAM_MEMBERS
     return members
 
 
@@ -575,17 +612,23 @@ async def get_team_members(current_user: User = Depends(get_current_user)):
 async def natural_language_schedule(
     query: str,
     current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db),
 ):
-    """Parse a natural language scheduling request."""
+    """Parse a natural language scheduling request using all real + mock members."""
+    # Real users from DB
+    result = await db.execute(
+        select(User).where(User.is_mock == False, User.is_active == True)
+    )
+    real_users = result.scalars().all()
     all_members = [
-        {"id": m["id"], "name": m["name"], "email": m["email"], "role": m["role"]}
-        for m in MOCK_TEAM_MEMBERS
+        {"id": u.id, "name": u.name, "email": u.email, "role": u.role, "is_mock": False}
+        for u in real_users
     ]
-    all_members.insert(0, {
-        "id": current_user.id,
-        "name": current_user.name,
-        "email": current_user.email,
-        "role": current_user.role,
-    })
+    # Append mock members
+    for m in MOCK_TEAM_MEMBERS:
+        all_members.append({
+            "id": m["id"], "name": m["name"],
+            "email": m["email"], "role": m["role"], "is_mock": True,
+        })
     result = await gemini.parse_natural_language_request(query, all_members)
     return result

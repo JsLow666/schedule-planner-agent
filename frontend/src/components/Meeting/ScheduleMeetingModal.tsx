@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { X, Sparkles, Clock, Users, Calendar, ChevronDown, Loader2, CheckCircle, AlertTriangle } from 'lucide-react';
+import { X, Sparkles, Clock, Users, Calendar, Loader2, CheckCircle, AlertTriangle, UserCheck, Bot, Wifi } from 'lucide-react';
 import { meetingsApi } from '../../api/client';
 import { useMeetingStore } from '../../store/meetingStore';
 import { TeamMember, ROLE_WEIGHTS } from '../../types';
@@ -27,6 +27,9 @@ export default function ScheduleMeetingModal({ onClose, onSuccess }: Props) {
   const [result, setResult] = useState<any>(null);
   const [error, setError] = useState('');
 
+  const realMembers = teamMembers.filter(m => !m.is_mock);
+  const mockMembers = teamMembers.filter(m => m.is_mock);
+
   const toggleMember = (member: TeamMember) => {
     setSelectedMembers(prev =>
       prev.find(m => m.id === member.id)
@@ -42,12 +45,10 @@ export default function ScheduleMeetingModal({ onClose, onSuccess }: Props) {
       const res = await meetingsApi.naturalLanguage(aiQuery);
       const parsed = res.data;
       setAiParsed(parsed);
-      // Pre-fill form
       if (parsed.title) setTitle(parsed.title);
       if (parsed.duration_minutes) setDuration(parsed.duration_minutes);
       if (parsed.date_range_start) setDateStart(parsed.date_range_start.slice(0, 16));
       if (parsed.date_range_end) setDateEnd(parsed.date_range_end.slice(0, 16));
-      // Auto-select participants
       if (parsed.participant_ids?.length) {
         const matched = teamMembers.filter(m => parsed.participant_ids.includes(m.id));
         setSelectedMembers(matched);
@@ -93,6 +94,64 @@ export default function ScheduleMeetingModal({ onClose, onSuccess }: Props) {
     }
   };
 
+  const MemberRow = ({ member }: { member: TeamMember }) => {
+    const selected = selectedMembers.some(m => m.id === member.id);
+    return (
+      <div
+        onClick={() => toggleMember(member)}
+        className={`flex items-center gap-3 p-3 rounded-lg cursor-pointer border transition-all ${
+          selected
+            ? 'bg-primary-600/20 border-primary-500/50 text-slate-100'
+            : 'bg-slate-800 border-slate-700 text-slate-400 hover:border-slate-600'
+        }`}
+      >
+        {/* Avatar */}
+        <div className="relative shrink-0">
+          {member.picture && !member.is_mock ? (
+            <img src={member.picture} alt={member.name} className="w-8 h-8 rounded-full object-cover" />
+          ) : (
+            <div
+              className="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold"
+              style={{ backgroundColor: member.color }}
+            >
+              {member.avatar}
+            </div>
+          )}
+          {!member.is_mock && member.has_calendar_access && (
+            <span className="absolute -bottom-0.5 -right-0.5 w-3 h-3 rounded-full bg-green-500 border border-slate-900 flex items-center justify-center">
+              <Wifi size={6} className="text-white" />
+            </span>
+          )}
+        </div>
+
+        {/* Info */}
+        <div className="flex-1 min-w-0">
+          <div className="flex items-center gap-1.5">
+            <p className="text-sm font-medium text-slate-200 truncate">{member.name}</p>
+            {member.is_current_user && (
+              <span className="text-xs text-primary-400 shrink-0">(You)</span>
+            )}
+          </div>
+          <div className="flex items-center gap-1.5 mt-0.5">
+            <span className="text-xs text-slate-500 capitalize">{member.role} · w{member.weight}</span>
+            {member.is_mock ? (
+              <span className="inline-flex items-center gap-0.5 text-xs text-slate-600">
+                <Bot size={10} /> demo
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-0.5 text-xs text-green-500">
+                <UserCheck size={10} /> real
+                {member.has_calendar_access && <span className="text-green-600">· cal ✓</span>}
+              </span>
+            )}
+          </div>
+        </div>
+
+        {selected && <CheckCircle size={16} className="text-primary-400 shrink-0" />}
+      </div>
+    );
+  };
+
   return (
     <div className="fixed inset-0 bg-black/60 backdrop-blur-sm z-50 flex items-center justify-center p-4">
       <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-2xl shadow-2xl animate-slide-up max-h-[90vh] flex flex-col">
@@ -108,7 +167,7 @@ export default function ScheduleMeetingModal({ onClose, onSuccess }: Props) {
         </div>
 
         <div className="flex-1 overflow-y-auto">
-          {/* Step: Loading */}
+          {/* Loading */}
           {step === 'loading' && (
             <div className="flex flex-col items-center justify-center py-16 gap-4">
               <div className="relative">
@@ -120,14 +179,14 @@ export default function ScheduleMeetingModal({ onClose, onSuccess }: Props) {
             </div>
           )}
 
-          {/* Step: Result */}
+          {/* Result */}
           {step === 'result' && result && (
             <div className="p-6 space-y-4">
               <div className="flex items-center gap-3 p-4 bg-green-500/10 border border-green-500/30 rounded-xl">
                 <CheckCircle size={24} className="text-green-400 shrink-0" />
                 <div>
                   <p className="font-semibold text-green-300">Meeting Scheduled Successfully!</p>
-                  <p className="text-sm text-slate-400">Calendar invites & emails are being sent</p>
+                  <p className="text-sm text-slate-400">Calendar invites & emails are being sent to real participants</p>
                 </div>
               </div>
 
@@ -145,6 +204,15 @@ export default function ScheduleMeetingModal({ onClose, onSuccess }: Props) {
                     <span className="text-sm">
                       {format(new Date(result.start_time), 'h:mm a')}
                       {result.end_time && ` – ${format(new Date(result.end_time), 'h:mm a')}`}
+                    </span>
+                  </div>
+                )}
+                {result.participants && (
+                  <div className="flex items-center gap-2 text-slate-400 text-sm">
+                    <Users size={14} />
+                    <span>
+                      {result.participants.filter((p: any) => !p.is_mock).length} real ·{' '}
+                      {result.participants.filter((p: any) => p.is_mock).length} demo participants
                     </span>
                   </div>
                 )}
@@ -187,7 +255,7 @@ export default function ScheduleMeetingModal({ onClose, onSuccess }: Props) {
             </div>
           )}
 
-          {/* Step: Input */}
+          {/* Input */}
           {step === 'input' && (
             <div className="p-6 space-y-5">
               {/* Tabs */}
@@ -234,7 +302,6 @@ export default function ScheduleMeetingModal({ onClose, onSuccess }: Props) {
               {/* Form tab */}
               {tab === 'form' && (
                 <div className="space-y-4">
-                  {/* Title */}
                   <div>
                     <label className="label">Meeting Title *</label>
                     <input
@@ -245,7 +312,6 @@ export default function ScheduleMeetingModal({ onClose, onSuccess }: Props) {
                     />
                   </div>
 
-                  {/* Description */}
                   <div>
                     <label className="label">Description (optional)</label>
                     <textarea
@@ -256,7 +322,6 @@ export default function ScheduleMeetingModal({ onClose, onSuccess }: Props) {
                     />
                   </div>
 
-                  {/* Duration */}
                   <div>
                     <label className="label flex items-center gap-1"><Clock size={14} /> Duration</label>
                     <select className="input" value={duration} onChange={e => setDuration(+e.target.value)}>
@@ -266,7 +331,6 @@ export default function ScheduleMeetingModal({ onClose, onSuccess }: Props) {
                     </select>
                   </div>
 
-                  {/* Date range */}
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <label className="label">Earliest</label>
@@ -278,38 +342,45 @@ export default function ScheduleMeetingModal({ onClose, onSuccess }: Props) {
                     </div>
                   </div>
 
-                  {/* Participants */}
+                  {/* Participants — split real / mock */}
                   <div>
                     <label className="label flex items-center gap-1"><Users size={14} /> Participants *</label>
-                    <div className="space-y-2 max-h-48 overflow-y-auto pr-1">
-                      {teamMembers.filter(m => m.is_mock || true).map(member => {
-                        const selected = selectedMembers.some(m => m.id === member.id);
-                        return (
-                          <div
-                            key={member.id}
-                            onClick={() => toggleMember(member)}
-                            className={`flex items-center gap-3 p-3 rounded-lg cursor-pointer border transition-all ${
-                              selected
-                                ? 'bg-primary-600/20 border-primary-500/50 text-slate-100'
-                                : 'bg-slate-800 border-slate-700 text-slate-400 hover:border-slate-600'
-                            }`}
-                          >
-                            <div
-                              className="w-8 h-8 rounded-full flex items-center justify-center text-white text-xs font-bold shrink-0"
-                              style={{ backgroundColor: member.color }}
-                            >
-                              {member.avatar}
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <p className="text-sm font-medium text-slate-200 truncate">{member.name}</p>
-                              <p className="text-xs text-slate-500 capitalize">{member.role} · w{member.weight}</p>
-                            </div>
-                            {selected && <CheckCircle size={16} className="text-primary-400 shrink-0" />}
-                          </div>
-                        );
-                      })}
-                    </div>
+
+                    {/* Real users section */}
+                    {realMembers.length > 0 && (
+                      <div className="mb-3">
+                        <p className="text-xs text-green-500 flex items-center gap-1 mb-2">
+                          <UserCheck size={11} /> Real users — live Google Calendar
+                        </p>
+                        <div className="space-y-2">
+                          {realMembers.map(member => <MemberRow key={member.id} member={member} />)}
+                        </div>
+                      </div>
+                    )}
+
+                    {/* Mock members section */}
+                    {mockMembers.length > 0 && (
+                      <div>
+                        <p className="text-xs text-slate-500 flex items-center gap-1 mb-2">
+                          <Bot size={11} /> Demo members — simulated schedules
+                        </p>
+                        <div className="space-y-2 max-h-36 overflow-y-auto pr-1">
+                          {mockMembers.map(member => <MemberRow key={member.id} member={member} />)}
+                        </div>
+                      </div>
+                    )}
                   </div>
+
+                  {selectedMembers.length > 0 && (
+                    <div className="flex flex-wrap gap-1.5 p-2 bg-slate-800/50 rounded-lg">
+                      {selectedMembers.map(m => (
+                        <span key={m.id} className="inline-flex items-center gap-1 text-xs px-2 py-1 bg-primary-600/20 text-primary-300 rounded-full">
+                          {m.is_mock ? <Bot size={10} /> : <UserCheck size={10} />}
+                          {m.name.split(' ')[0]}
+                        </span>
+                      ))}
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -337,3 +408,4 @@ export default function ScheduleMeetingModal({ onClose, onSuccess }: Props) {
     </div>
   );
 }
+

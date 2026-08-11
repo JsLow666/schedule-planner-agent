@@ -19,10 +19,13 @@ export interface TeamMember {
   name: string;
   email: string;
   role: UserRole;
+  picture?: string;
   weight: number;
   avatar: string;
   color: string;
   is_mock: boolean;
+  is_current_user?: boolean;
+  has_calendar_access?: boolean;
 }
 
 export interface Meeting {

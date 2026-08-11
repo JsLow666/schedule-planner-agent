@@ -43,6 +43,7 @@ export const usersApi = {
   getNotifications: (limit = 20) => api.get(`/users/notifications?limit=${limit}`),
   markNotificationRead: (id: string) => api.post(`/users/notifications/${id}/read`),
   markAllRead: () => api.post('/users/notifications/read-all'),
+  getRealTeamMembers: () => api.get('/users/team/real'),
 };
 
 // ── Meetings ───────────────────────────────────────────────────────────────
